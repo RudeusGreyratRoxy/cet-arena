@@ -3,7 +3,7 @@
 const assert = require('assert/strict');
 const { io } = require('socket.io-client');
 const { createArenaServer } = require('../src/app');
-const { loadWords, buildQuestions } = require('../src/wordBank');
+const { loadWords, buildQuestions, meaningCards } = require('../src/wordBank');
 const { APP_VERSION } = require('../src/version');
 
 const words = loadWords();
@@ -145,10 +145,10 @@ function correctIndex(question) {
     assert(index >= 0, `${question.word} 的英文不在选项中`);
     return index;
   }
-  const primary = entry.meanings.find((item) => item.frequencyRank === 1);
-  assert(primary, `${question.word} 缺少 frequencyRank 1 释义`);
-  const index = question.options.indexOf(`${primary.pos} ${primary.meaning}`);
-  assert(index >= 0, `${question.word} 的正确答案不在选项中`);
+  // 英译中：正确选项是本词某张「词性卡片」的文本（多义词会按词性拆成多张卡）
+  const cardTexts = meaningCards(entry).map((card) => card.text);
+  const index = question.options.findIndex((option) => cardTexts.includes(option));
+  assert(index >= 0, `${question.word} 的词性卡片不在选项中`);
   return index;
 }
 
@@ -302,7 +302,8 @@ async function run() {
     assert.equal(questionA.level, 'CET4', '必须只出现房主选择的四级词库');
     const entry = wordMap.get(questionA.word);
     assert.equal(entry.level, 'CET4');
-    const primary = entry.meanings.find((item) => item.frequencyRank === 1);
+    const entryCards = meaningCards(entry).map((card) => card.text);
+    assert(entryCards.length >= 1);
     assert(['en2zh', 'zh2en', 'listen'].includes(questionA.type));
     gameTypes.push(questionA.type);
     if (questionA.type === 'en2zh') {
@@ -312,8 +313,12 @@ async function run() {
         questionA.options.every((option) => /^(?:v|vt|vi|aux|n|pron|num|adj|a|adv|ad|prep|conj|int|art|pl)\.\s/.test(option)),
         '英译中选项必须带词性'
       );
+      assert(
+        questionA.options.some((option) => entryCards.includes(option)),
+        '英译中必须包含本词的某张词性卡片'
+      );
     } else if (questionA.type === 'zh2en') {
-      assert.equal(questionA.prompt, `${primary.pos} ${primary.meaning}`);
+      assert(entryCards.includes(questionA.prompt), '中译英题干必须是本词的某张词性卡片');
       assert.equal(questionA.promptLabel, '选择正确的英文单词');
       assert(
         questionA.options.every((option) => /^[a-z]+$/.test(option)),
@@ -422,10 +427,10 @@ async function run() {
   assert(
     final.review.every(
       (entry) =>
-        entry.meanings.length >= 2 &&
+        entry.meanings.length >= 1 &&
         entry.meanings.every((meaning) => meaning.pos && meaning.frequencyRank >= 1)
     ),
-    '复盘必须包含完整释义、词性和词频'
+    '复盘必须包含完整释义、词性和词频（同一词性已合并为一张卡）'
   );
   assert.equal(final.review[0].statuses[alice.playerId], 'correct');
   assert.equal(final.review[0].statuses[bob.playerId], 'wrong');

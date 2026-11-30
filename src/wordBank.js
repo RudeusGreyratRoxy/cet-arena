@@ -94,6 +94,47 @@ function formatMeaning(item) {
   return `${item.pos} ${item.meaning}`;
 }
 
+const cardCache = new WeakMap();
+
+/**
+ * 「考点卡片」：把一个词的释义按**词性**合并。
+ * - 同一词性的多个释义合并成一张卡（`a. 完全的，彻底的`）；
+ * - 不同词性各自成卡（`n. 工装裤` / `a. 全面的`）；
+ * - 卡片按释义在词库中首次出现的顺序稳定输出。
+ * 结果缓存在 WeakMap 上（词库对象进程内不可变），避免每次出题重复分组。
+ */
+function meaningCards(entry) {
+  if (!entry || !Array.isArray(entry.meanings)) return [];
+  const cached = cardCache.get(entry);
+  if (cached) return cached;
+
+  const order = [];
+  const groups = new Map();
+  for (const item of entry.meanings) {
+    const pos = String(item.pos || '').trim();
+    const meaning = String(item.meaning || '').trim();
+    if (!pos || !meaning) continue;
+    if (!groups.has(pos)) {
+      groups.set(pos, []);
+      order.push(pos);
+    }
+    groups.get(pos).push(item);
+  }
+
+  const cards = order.map((pos) => {
+    const items = groups
+      .get(pos)
+      .slice()
+      .sort((a, b) => (Number(a.frequencyRank) || 99) - (Number(b.frequencyRank) || 99));
+    const meaning = items.map((item) => String(item.meaning).trim()).join('，');
+    const frequencyRank = Math.min(...items.map((item) => Number(item.frequencyRank) || 99));
+    return { pos, meaning, text: `${pos} ${meaning}`, frequencyRank };
+  });
+
+  cardCache.set(entry, cards);
+  return cards;
+}
+
 // 词性白名单：覆盖 CET 词库常见的缩写（vt./vi./a./ad./prep. 等），
 // 只用于校验“带词性的中文释义”这一呈现格式，不影响具体词性取值。
 const CHINESE_OPTION_PATTERN =
@@ -226,37 +267,39 @@ function buildQuestions(words, count = 10, level = null) {
 /**
  * 为指定词条生成一道题（干扰项从 pool 中取）。
  * 单人错词挑战复用它，保证与双人对战完全相同的题型与选项规则。
+ *
+ * 「考点拆分」规则（小猿逻辑）：
+ * - 每个词先按词性合并成若干张知识点卡片（见 meaningCards）；
+ * - 每次出题从该词的卡片里随机抽一张作为正确答案，题干与选项都直接用这张卡；
+ * - 干扰项只从**其它词**的卡片池里抽，绝不会混入同词的另一张卡（避免多重正确答案）。
  */
 function buildQuestion(entry, pool, type) {
-  const primary = primaryMeaning(entry);
-  if (!primary) {
-    throw new Error(`${entry.word} 缺少最高频释义`);
+  const cards = meaningCards(entry);
+  if (!cards.length) {
+    throw new Error(`${entry.word} 没有可用的释义`);
   }
-  const primaryText = formatMeaning(primary);
-  const otherEntries = pool.filter((candidate) => candidate.id !== entry.id);
+  const card = cards[crypto.randomInt(cards.length)];
+
   const isZh2en = type === 'zh2en';
   const isListen = type === 'listen';
-  const correctText = isZh2en || isListen ? entry.word : primaryText;
-  const prompt = isListen ? '' : isZh2en ? primaryText : entry.word;
+  const correctText = isZh2en || isListen ? entry.word : card.text;
+  const prompt = isListen ? '' : isZh2en ? card.text : entry.word;
   const promptLabel = isListen
     ? LISTEN_PROMPT_LABEL
     : isZh2en
       ? '选择正确的英文单词'
       : '选择正确的中文释义';
 
-  const rawDistractors =
-    isZh2en || isListen
-      ? otherEntries.map((candidate) => candidate.word)
-      : otherEntries
-          .map((candidate) => primaryMeaning(candidate))
-          .filter(Boolean)
-          .map((item) => formatMeaning(item));
-  const distractors = [...new Set(shuffle(rawDistractors))]
-    .filter((text) => text !== correctText)
-    .slice(0, 3);
-  if (distractors.length < 3) {
-    throw new Error(`${entry.word} 无法生成 3 个不同的干扰项`);
-  }
+  const otherEntries = pool.filter((candidate) => candidate.id !== entry.id);
+  const ownTexts = new Set(cards.map((item) => item.text));
+  const distractors = pickDistractors({
+    otherEntries,
+    isZh2en,
+    isListen,
+    correctText,
+    ownTexts,
+    word: entry.word,
+  });
 
   const options = shuffle([correctText, ...distractors]);
   const question = {
@@ -266,20 +309,61 @@ function buildQuestion(entry, pool, type) {
     type,
     prompt,
     promptLabel,
-    meanings: entry.meanings,
+    // 合并后的卡片：同一词性只出现一次，避免揭示/复盘重复显示
+    meanings: cards.map((item) => ({
+      pos: item.pos,
+      meaning: item.meaning,
+      frequencyRank: item.frequencyRank,
+    })),
     primary: {
-      pos: primary.pos,
-      meaning: primary.meaning,
-      frequencyRank: primary.frequencyRank,
-      text: primaryText,
+      pos: card.pos,
+      meaning: card.meaning,
+      frequencyRank: card.frequencyRank,
+      text: card.text,
     },
-    meaning: primary.meaning,
+    meaning: card.meaning,
     options,
     correctIndex: options.indexOf(correctText),
     correctText,
   };
   assertQuestionShape(question);
   return question;
+}
+
+/**
+ * 随机抽 3 个互不相同、且不等于正确答案的干扰项。
+ * 英译中：从其它词的卡片池抽（`a. 完全的` 这种带词性的中文）；
+ * 中译英 / 听音：从其它词的单词抽。
+ */
+function pickDistractors({ otherEntries, isZh2en, isListen, correctText, ownTexts, word }) {
+  if (!otherEntries.length) {
+    throw new Error(`${word} 没有其它词条可用作干扰项`);
+  }
+  const used = new Set([correctText]);
+  const banned = ownTexts || new Set();
+  const distractors = [];
+  let guard = 0;
+
+  while (distractors.length < 3 && guard < 5000) {
+    guard += 1;
+    const candidate = otherEntries[crypto.randomInt(otherEntries.length)];
+    if (!candidate) continue;
+    const texts =
+      isZh2en || isListen
+        ? [candidate.word]
+        : meaningCards(candidate).map((item) => item.text);
+    if (!texts.length) continue;
+    const text = texts[crypto.randomInt(texts.length)];
+    // 不能与正确答案重复、不能与已有干扰项重复，也不能撞上本词的另一张卡（否则会出现多个正确答案）
+    if (!text || used.has(text) || banned.has(text)) continue;
+    used.add(text);
+    distractors.push(text);
+  }
+
+  if (distractors.length < 3) {
+    throw new Error(`${word} 无法生成 3 个不同的干扰项`);
+  }
+  return distractors;
 }
 
 module.exports = {
@@ -289,6 +373,7 @@ module.exports = {
   shuffle,
   primaryMeaning,
   formatMeaning,
+  meaningCards,
   buildTypeSequence,
   buildQuestions,
   buildQuestion,

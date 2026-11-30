@@ -8,7 +8,7 @@
 const assert = require('assert/strict');
 const { io } = require('socket.io-client');
 const { createArenaServer } = require('../src/app');
-const { loadWords } = require('../src/wordBank');
+const { loadWords, meaningCards } = require('../src/wordBank');
 const { APP_VERSION } = require('../src/version');
 
 // 专属码已改为环境变量注入（仓库不再保存明文）：这里用临时无限码验证 VIP 路径。
@@ -17,13 +17,13 @@ process.env.VIP_UNLIMITED_CODES = 'TESTBOSS1';
 const words = loadWords();
 const byWord = new Map(words.map((entry) => [entry.word, entry]));
 
-function primaryText(entry) {
-  const primary = entry.meanings.find((item) => item.frequencyRank === 1);
-  return `${primary.pos} ${primary.meaning}`;
-}
-
-function expectedCorrectText(entry, type) {
-  return type === 'en2zh' ? primaryText(entry) : entry.word;
+// 多义词按词性拆成多张卡片，正确答案是其中随机一张
+function expectedCorrectText(entry, type, options) {
+  if (type !== 'en2zh') return entry.word;
+  const cards = meaningCards(entry).map((card) => card.text);
+  const matched = options.find((option) => cards.includes(option));
+  assert(matched, `${entry.word} 的词性卡片不在选项中`);
+  return matched;
 }
 
 function connect(url) {
@@ -110,7 +110,7 @@ async function main() {
     const next = await call(socket, 'solo:next', { words: sample });
     if (!next.ok) continue;
     const entry = byWord.get(next.question.word);
-    const expected = expectedCorrectText(entry, next.question.type);
+    const expected = expectedCorrectText(entry, next.question.type, next.question.options);
     const correctIndex = next.question.options.indexOf(expected);
     assert.notEqual(correctIndex, -1, '正确答案必须出现在选项里');
 
@@ -119,7 +119,12 @@ async function main() {
       ok('答对时 correct=true', answer.ok === true && answer.correct === true);
       ok('答对时返回 correctIndex（用于选项着色）', answer.correctIndex === correctIndex);
       ok('答对时返回正确选项文本', answer.correctText === expected);
-      ok('答对时返回完整释义', Array.isArray(answer.meanings) && answer.meanings.length >= 2);
+      ok(
+        '答对时返回完整释义（同词性已合并为卡片）',
+        Array.isArray(answer.meanings) &&
+          answer.meanings.length >= 1 &&
+          answer.meanings.every((meaning) => meaning.pos && meaning.meaning)
+      );
       ok('答对时回传单词（用于更新错词本）', answer.word === next.question.word);
       correctChecked += 1;
     } else {

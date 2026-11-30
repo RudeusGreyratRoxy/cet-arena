@@ -134,7 +134,7 @@ $env:CI="true"
   - 错词全部掌握后显示总结（作答数、答对数、掌握数），可「再来一轮」或返回首页。
   - 错词本为空时点击入口提示「当前没有错词，快去打一局吧」，不进入挑战页。
 - **英译中**：题干显示英文单词，选项显示带词性的中文释义，提示“选择正确的中文释义”；题干旁有喇叭按钮。
-- **中译英**：题干显示带词性的最高频中文释义，选项显示四个纯英文单词，提示“选择正确的英文单词”。
+- **中译英**：题干显示带词性的中文释义卡片，选项显示四个纯英文单词，提示“选择正确的英文单词”。
 - **听音选词**：题干区域只显示一个大喇叭，不显示英文单词或中文释义；题目出现后**自动播放一次**发音（浏览器拦截自动播放时，喇叭按钮会轻微跳动提示手动点击），选项为四个纯英文单词；作答后立即展示该单词的中文释义。
 - 每局按 50/30/20 配额随机决定题型并打乱顺序：10 题固定 5 道英译中 + 3 道中译英 + 2 道听音选词；25 题固定 5 道听音选词，英译中 12/13 道、中译英 7/8 道随机，长期比例保持 50/30/20。
 - 三种题型的单词都不重复，且干扰项来自其他单词。
@@ -405,7 +405,7 @@ cd /opt/cet-arena && git pull && pm2 restart cet-arena
 - 每个单词至少 2 个释义；
 - 每个释义必须有 `pos`、`meaning`、`frequencyRank`；
 - `frequencyRank` 为正整数，同一个单词内不能重复；
-- 每个单词必须有且只有一个 `frequencyRank: 1`，作为该词的“最高频释义”；
+- 每个单词必须有且只有一个 `frequencyRank: 1`，作为该词的“主要释义”排序依据；出题时会按词性合并成卡片，不再只取这一条；
 - 抢答模式每局 10 题；竞速模式每局 25 题，因此所选级别至少需要 25 个词；
 - 当前词库：**CET-4 2868 条，CET-6 0 条（建设中）**；
 - 每次开局都会重新随机抽题和洗牌，同一局内单词不重复；
@@ -418,7 +418,7 @@ cd /opt/cet-arena && git pull && pm2 restart cet-arena
 2. 取该单词 `frequencyRank: 1` 的释义作为正确答案；
 3. 从其他单词的 `frequencyRank: 1` 释义中随机取 3 个不同释义作为干扰项；
 4. 按本局题型配额决定英译中/中译英/听音选词，再随机打乱题目顺序；
-5. 英译中：正确项为“词性 + 最高频释义”，干扰项来自其他单词最高频释义；
+5. 英译中：正确项为「词性 + 该词性下合并后的释义」卡片，干扰项来自其他单词的卡片池（不会撞上本词的另一张卡）；
 6. 中译英：正确项为英文单词，干扰项来自其他单词拼写；
 7. 听音选词：正确项为发声单词，题干不显示文字，干扰项来自其他单词拼写；
 8. 服务端打乱 4 个选项后再下发。
@@ -496,6 +496,7 @@ cet-arena/
 │  ├─ make_silent_mp3.py    # 生成唤醒用的 0.5 秒静音 MP3
 │  ├─ start-tunnel.ps1      # 便携版 Cloudflare Quick Tunnel
 │  └─ check_typos.py        # 词库拼写/错别字体检（只读，输出 CSV 报告）
+│  └─ check_words.js        # 词库结构体检（义项/词频/重复/词性/乱码/核心词排序，只读）
 ├─ src/
 │  ├─ app.js                # Express + Socket.IO 房间/抢答/竞速/单人挑战状态机
 │  ├─ levels.js             # 闯关关卡读取与校验（trialPoolFor / listLevels / 每题限时）
@@ -557,7 +558,7 @@ cet-arena/
 - **后台统计展示**：`GET /api/admin/state` 用 `playStats.snapshot()` 按 `deviceHash` 把当日 `todaySessions` / `todayPlayMs` 合并进 `vip.list()` 的每张卡密（未绑定/专属码为 0）；`public/admin.html` 新增「今日次数」「今日时长」两列，`public/admin.js` 把毫秒渲染为 `X 分钟`（0 显示 `—`）。**完整 `deviceHash` 只在 `/api/admin/*` 响应里出现**（`vipCodes.describe()` 新增字段），玩家侧接口（`vip:status`、`room:*`）绝不包含它——`test/admin.test.js` 有专门断言。
 - **超长闯关协议（marathon）**：`marathon:start / marathon:answer / marathon:reset`，**VIP 专属**——`marathon:start` 在 `config.vipRequired` 且 `socket.data.vip !== true` 时直接返回 `VIP_REQUIRED`，**在创建进度之前拦截**，因此免费用户既拿不到题目也不会在磁盘上留下记录。按 `deviceToken` 的 sha256（`deviceHash`）归属，进度落 `data/marathon_progress.json`（gitignore）。首轮把全量词 ID 洗牌成队列；`applyAnswer()` 纯函数负责推进：答对/答错都前进一格，答错的词 ID 进 `wrongPool`（同词去重），队列走完时错词池非空则洗牌成下一轮、为空则标记 `completed`。**存储只放词 ID 与轮次/下标，不存题目与答案**；每题由 `buildQuestion()` 现场生成，`correctIndex` 只在作答 ack 里下发。`normalizeProgress()` 会在词库缩水或下标越界时自动收口（切轮或判通关），避免卡死。重置需前端二次确认，服务端删除该 `deviceHash` 记录并清空当前 socket 会话。
 - **关卡数据**：`data/levels.json` 只存「关卡 → 词条 id 列表」，不往 `words.json` 里加 chapter 字段——词库是扁平的 2868 词，闯关只是它的一种视图，避免污染词库结构与音频/体检脚本。启动时校验：关卡 id 唯一、单关 ≥4 词（够 3 个干扰项）、引用的 id 必须存在于词库、免费关卡合集 ≥25 词（够竞速 25 题）。
-- **单题生成复用**：把 `buildQuestion(entry, pool, type)` 从 `buildQuestions` 中抽出，单人挑战与双人对战共用同一套题型判定、干扰项与选项打乱逻辑，避免两套出题规则漂移。
+- **单题生成复用（考点拆分）**：把 `buildQuestion(entry, pool, type)` 从 `buildQuestions` 中抽出，单人挑战与双人对战共用同一套题型判定、干扰项与选项打乱逻辑。**多义词按词性拆成「知识点卡片」**（`meaningCards()`）：同词性的多个释义合并成一张卡（`utter → a. 完全的，彻底的`），不同词性各自成卡（`overall → a. 全面的` 与 `n. 工装裤`）。每次出题从该词卡片池随机抽一张作为正确答案；干扰项只从**其它词**的卡片池抽，并额外排除本词全部卡片文本，避免出现多个正确答案。全库 2868 词共 3463 张卡片。
 - **作答后才下发答案**：`game:answer` 与 `solo:answer` 的 ack 才携带 `correctIndex`；听音题的中文释义只在作答后以 `reveal` 字段下发（竞速模式在答错冷却期展示，抢答与单人即时展示）。题目事件本身仍然不含答案。
 - **音频离线化**：2868 个单词音频由 `scripts/build_audio_edge.py` 用 **微软神经网络语音 `en-US-JennyNeural`**（edge-tts）批量生成，输出 **24kHz / 48kbps / 单声道 MP3**，平均 **~9KB/词**、全量 **~26MB**。听感接近真实四级听力。旧的 `scripts/build_audio.py`（Windows SAPI 8kHz）仅作离线兜底保留。另有 `scripts/make_silent_mp3.py` 生成 0.5 秒静音 `_silent.mp3` 供唤醒用。
 - **音频 URL 版本化**：`/audio` 使用 `immutable` 一年强缓存，因此换音源时必须递增 `app.js` 里的 `AUDIO_VERSION`（当前 `2`），让 URL 变为 `/audio/<word>.mp3?v=2`，否则已缓存的老设备一年内不会重新拉取。

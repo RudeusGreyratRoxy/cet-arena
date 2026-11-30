@@ -3,7 +3,7 @@
 const assert = require('assert/strict');
 const { io } = require('socket.io-client');
 const { createArenaServer, DEFAULT_CONFIG } = require('../src/app');
-const { loadWords } = require('../src/wordBank');
+const { loadWords, meaningCards } = require('../src/wordBank');
 const { APP_VERSION } = require('../src/version');
 
 const words = loadWords();
@@ -105,11 +105,10 @@ function correctIndex(question) {
     assert(index >= 0, `${question.word} 的英文不在选项中`);
     return index;
   }
-  const primary = entry.meanings.find((item) => item.frequencyRank === 1);
-  assert(primary, `${question.word} 缺少最高频释义`);
-  const text = `${primary.pos} ${primary.meaning}`;
-  const index = question.options.indexOf(text);
-  assert(index >= 0, `${question.word} 的正确答案不在选项中`);
+  // 英译中：正确选项是本词某张「词性卡片」（多义词按词性拆成多张卡）
+  const cardTexts = meaningCards(entry).map((card) => card.text);
+  const index = question.options.findIndex((option) => cardTexts.includes(option));
+  assert(index >= 0, `${question.word} 的词性卡片不在选项中`);
   return index;
 }
 
@@ -382,10 +381,10 @@ async function run() {
   assert(
     final.review.every(
       (entry) =>
-        entry.meanings.length >= 2 &&
+        entry.meanings.length >= 1 &&
         entry.meanings.every((meaning) => meaning.pos && meaning.frequencyRank >= 1)
     ),
-    '竞速复盘必须包含完整释义、词性和词频'
+    '竞速复盘必须包含完整释义、词性和词频（同一词性已合并为一张卡）'
   );
 
   const secondReview = final.review.find((entry) => entry.index === 2);
