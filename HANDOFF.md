@@ -7,6 +7,7 @@
 > 强制格式（最新在最上）：`[YYYY-MM-DD HH:mm] 版本号 | 核心改动 | 遗留问题`
 > 每次任务结束**必须**在此节点顶部新增一行，无需用户提醒。
 
+- [2026-11-30 20:58] `20261130-vip24` | **多义词考点拆分（小猿逻辑）+ 词库清洗上线**。`src/wordBank.js` 新增 `meaningCards()`：按词性把释义合并成「知识点卡片」（同词性合并：`utter → a. 完全的，彻底的`；不同词性各自成卡：`overall → a. 全面的` / `n. 工装裤`），出题从卡片池随机抽一张作为正确答案，干扰项只从**其它词**卡片池抽并排除本词全部卡片文本（杜绝多重正确答案）；`question.meanings` 改为合并后的卡片（揭示/复盘不再重复显示同义项）；词库清洗：advisable/respective 词性修正为 a.、sacrifice「南祭」→「祭祀」、voyage「航空字」→「航空」、15 个核心词排序修正（overall/suit/post/mark/plot/seal/spray/elastic/perspective/nurse/witness/profit/brand/button/grave），跳过 level/minimum；新增 `scripts/check_words.js`（`npm run check:words`，只读体检）；`test/e2e|race|solo|mixed` 适配卡片逻辑并新增「选项只能出现本词一张卡」「多义词各卡都会成为考点」断言；**19 套全绿**；部署 `restarts 34 → 35`、env 11/27 一致、healthz vip24，线上实测 3463 张卡片 | 跨词性同文本（如 `vi. 开始`/`vt. 开始`）属正常未去重
 - [2026-11-30 13:04] `20261130-vip23` | **后台卡密统计上线**。新增 `src/playStats.js`（`recordEntry` / `recordPlayTime` / 跨天归零，落 `data/play_stats.json`，gitignore）；后端埋点：`room:create`/`room:join` 成功后记 1 次进房，`game:start` 统一写 `startedAt`（竞速在 `startRace` 覆盖、抢答补 `finishedAt`），时长在 `deleteRoom()` 前的 `settlePlayTime()` 结算（防重复），设备哈希固定到 `player.deviceHash` —— 修掉了「最后一人退出时 players 已清空导致时长记不上」的坑；`GET /api/admin/state` 把当日 `todaySessions`/`todayPlayMs` 合并进卡密列表，`vipCodes.describe()` 新增完整 `deviceHash`（仅后台）；admin 表新增两列、毫秒渲染为分钟；测试 **19 套全绿**（`admin` 103 项、新增 `playStats` 42 项）；部署 `restarts 33 → 34`、env 11/27 一致、healthz vip23 | 探针数据已清理
 - [2026-11-28 20:36] `20261128-vip22` | **非 VIP 每日免费双人体验上线**。新增 `src/dailyLimits.js`（`checkAndConsume` / `getRemaining` / `dayKey`，本地日期跨天重置、查询不落盘）落 `data/daily_limits.json`（gitignore）；后端 `room:create`/`room:join` 改为「VIP 直接放行不扣次数；非 VIP 按 `deviceHash` 扣每日 2 次」，**参数校验通过后才扣**（昵称非法/房间不存在/房间已满不消耗），成功 ack 带 `isFreeAttempt` + `freeRemaining`，耗尽返回 `FREE_LIMIT_REACHED`；前端移除本地 VIP 拦截，改为 toast 剩余次数 / 弹激活码遮罩；测试：`vip.test` 增至 94 项断言（免费 2 次、第 3 次拒绝、VIP 不扣额度、失败路径不扣），`dailyLimits.test` 28 项，`solo-ui`/`admin`/`marathon` 相应更新，**18 套全绿**；部署 `restarts 32 → 33`、env 长度 11/27 一致、healthz 返回 vip22 | 探针配额已清理
 - [2026-11-25 20:01] `20261125-vip21` | 超长闯关改为 **VIP 专属**：后端 `marathon:start` 在 `config.vipRequired` 且 `socket.data.vip !== true` 时返回 `VIP_REQUIRED`，**在创建进度之前拦截**；前端入口卡片跟随 VIP 状态显示锁定态、点击弹激活码遮罩（`openVipModal('marathon')`，激活后自动续跑），并对 `answer` 的 `VIP_REQUIRED` 做兜底（退回首页 + 重新引导激活）；`test/marathon.test.js` 新增 9 项断言（非 VIP 被拒、无题目、无进度文件/记录、激活后可开始），测试链 **17 套全绿**；版本 `vip20 → vip21`；已部署：`restarts 31 → 32`、env 长度 11/27 一致、healthz 返回 vip21，线上非 VIP 探针实测 `VIP_REQUIRED` 且未新增进度 | 线上存在 1 条 18:38（免费期）产生的真实玩家进度（第 1 轮第 5 题、错词 1），该玩家若非 VIP 将无法继续，待确认是否保留
@@ -55,6 +56,12 @@
 
 ## 当前进度
 
+- **【出题规则 · 已上线】多义词考点拆分（版本 `20261130-vip24`，2026-11-30）**：
+  - **规则**：`meaningCards(entry)` 按词性合并释义成卡片——同词性合并成一张（`utter: a. 完全的，彻底的`），不同词性各自成卡（`overall: a. 全面的` / `n. 工装裤`）；全库 2868 词 → **3463 张卡片**。
+  - **出题**：`buildQuestion()` 从该词卡片池随机抽一张作为正确答案；英译中选项只用卡片文本，干扰项从其它词卡片池抽，并排除本词全部卡片文本；中译英/听音仍用单词。
+  - **兼容**：`question.meanings` 改为合并后的卡片数组（含 `pos/meaning/frequencyRank`，rank 取该词性最小 rank），前端揭示与复盘照常渲染、不再重复显示同义项；`question.primary` 为本次抽中的卡片。
+  - **配套**：新增 `scripts/check_words.js`（`npm run check:words`），只读校验义项数、rank 连续性、同词重复、卡片格式、历史修正与 15 个核心词排序。
+  - **注意**：卡片随机 → 同一词在不同局可能考不同词性，这是预期行为；若将来要「按词性权重抽卡」，只需改 `buildQuestion` 里的 `crypto.randomInt(cards.length)`。
 - **【运营 · 已上线】后台卡密每日次数与游玩时长（版本 `20261130-vip23`，2026-11-30）**：
   - **统计口径**：`src/playStats.js` 按 `deviceHash` 记 `{ day, sessions, playMs }`，跨天归零（本地日期），落 `data/play_stats.json`（gitignore）。进房（建房/加入）记 1 次；时长在房间销毁前 `settlePlayTime()` 结算一次。
   - **后台展示**：卡密表新增「今日次数」「今日时长」，`/api/admin/state` 合并 `todaySessions` / `todayPlayMs`；未绑定与专属码为 0（显示 `—`）。
@@ -121,10 +128,10 @@
 
 ## 线上版本
 
-- 服务版本：`20261130-vip23`，`GET /healthz` 实测 `{"ok":true,"rooms":0,"players":0,"words":2868,"version":"20261130-vip23"}`；PM2 进程 online、**restarts 34**、2026-11-30 13:03 因「后台卡密每日次数与时长统计」部署重启（此前 33 是 11-28 20:34 的每日免费双人体验）
-- 服务器代码提交：`0cec74b feat: 后台增加卡密每日次数与时长统计(vip23)`
-- 服务器 HEAD：与本地一致（该提交改 `src/`、`public/`、`test/`、`README`，**必须重启才生效，已显式回注环境变量重启**；只改 README/HANDOFF 的文档提交则 `git pull` 即可，不需要 `pm2 restart`）
-- 前端版本号：本地 `20261130-vip23` / 线上 `20261130-vip23`（已同步）；`index.html` 三处 `?v=` 为 `20261130-vip23`，`admin.html` 两处 `?v=` 为 `20261114-vip18`（admin 走 no-store，本轮未动）
+- 服务版本：`20261130-vip24`，`GET /healthz` 实测 `{"ok":true,"rooms":0,"players":0,"words":2868,"version":"20261130-vip24"}`；PM2 进程 online、**restarts 35**、2026-11-30 20:57 因「多义词考点拆分 + 词库清洗」部署重启（此前 34 是 13:03 的后台统计）
+- 服务器代码提交：`8c1e308 feat: 拆分多义词考点(小猿逻辑)并清洗词库数据`
+- 服务器 HEAD：与本地一致（该提交改 `src/`、`data/`、`public/`、`test/`、`scripts/`、`README`，**必须重启才生效，已显式回注环境变量重启**；只改 README/HANDOFF 的文档提交则 `git pull` 即可，不需要 `pm2 restart`）
+- 前端版本号：本地 `20261130-vip24` / 线上 `20261130-vip24`（已同步）；`index.html` 三处 `?v=` 为 `20261130-vip24`，`admin.html` 两处 `?v=` 为 `20261114-vip18`（admin 走 no-store，本轮未动）
 - 后台统计：卡密表新增「今日次数」「今日时长」两列。`GET /api/admin/state` 用 `playStats.snapshot()` 按设备哈希合并 `todaySessions` / `todayPlayMs`；`vipCodes.describe()` 新增完整 `deviceHash`（统一 raw sha256 hex），**仅 `/api/admin/*` 返回，玩家侧不暴露**。线上实测：登录后台 → 6 张卡密全部带两字段、2 张已绑定卡密的 `deviceHash` 为 64 位 hex、未绑定卡密统计为 0；生产埋点探针（非 VIP 建房）写入 `sessions=1` 后已清理，`play_stats` 当前 `devices=0`、未被 git 跟踪
 - 免费体验：非 VIP 每天 2 次进场（建房/加入各扣 1 次），额度按 `deviceHash` + **本地日期**落 `data/daily_limits.json`（已 gitignore，`git ls-files` 实测 0），跨天自动重置；额度耗尽返回 `FREE_LIMIT_REACHED`，前端弹激活码遮罩。线上探针实测：同一设备连续 3 次建房依次为 `ok/freeRemaining=1`、`ok/freeRemaining=0`、`FREE_LIMIT_REACHED`；VIP 建房不返回免费标记、不消耗额度。探针写入的配额记录已即时清除（当前 `devices=0`）
 - 超长闯关：首页新增「超长闯关」入口 → `#view-marathon`，**VIP 专属**（未激活时卡片显示「VIP 专属 · 激活后可用」，点击弹激活码遮罩；服务端 `marathon:start` 返回 `VIP_REQUIRED` 且不落进度）。首轮全量词库洗牌，答错进错词池，队列答完自动切轮，错词池清空即通关；进度按 `deviceHash` 落 `data/marathon_progress.json`（**已 gitignore，实测 `git ls-files` 为 0**），重置需二次确认。线上实测：`marathon:start` 返回 `round=1 / total=2868 / 4 选项 / 不含 correctIndex`，`marathon:answer` 返回 `meanings` 且推进到 `index=1, remaining=2867`，`marathon:reset` 清空成功
