@@ -380,6 +380,35 @@ function makeCode(overrides) {
   console.log('  ✓ 输入中轮询跳过刷新、空闲时照常刷新');
 
   console.log('');
+  console.log('=== 今日次数 / 今日时长列 ===');
+  const envStats = createEnv([
+    makeCode({
+      code: 'STATS0001',
+      status: 'used',
+      boundDevicePrefix: 'abcd1234',
+      todaySessions: 3,
+      todayPlayMs: 150000,
+    }),
+    makeCode({
+      code: 'STATS0002',
+      status: 'used',
+      boundDevicePrefix: 'efgh5678',
+      todaySessions: 0,
+      todayPlayMs: 0,
+    }),
+  ]);
+  await flush();
+  const statRows = envStats.document.getElementById('codeRows').children;
+  assert.equal(statRows.length, 2, '两行都应渲染');
+  const playedText = textOf(statRows[0]);
+  const idleText = textOf(statRows[1]);
+  assert.equal(statRows[0].children.length, 9, '每行应有 9 列（新增今日次数/今日时长）');
+  assert(playedText.includes('3 分钟'), '150000ms 应显示为 3 分钟');
+  assert(!idleText.includes('分钟'), '无游玩时长时不应显示「分钟」');
+  assert(idleText.includes('—'), '无数据时显示占位符');
+  console.log('  ✓ 今日次数/时长按毫秒渲染为分钟，0 显示占位符');
+
+  console.log('');
   console.log('后台列表渲染测试通过。');
 })().catch((error) => {
   console.error(error);

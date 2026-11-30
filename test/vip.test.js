@@ -272,6 +272,8 @@ async function main() {
       vipRequired: true,
       vipOptions: { seedPath, statePath },
       dailyLimitOptions: { file: dailyLimitPath },
+      // 进房会写游玩统计：隔离到临时文件，避免污染项目 data/。
+      playStatsOptions: { file: path.join(dir, 'play_stats.json') },
     });
     await new Promise((resolve) => arena.httpServer.listen(0, '127.0.0.1', resolve));
     const { port } = arena.httpServer.address();

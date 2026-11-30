@@ -248,6 +248,14 @@
     const deviceSpan = textSpan(deviceText, item.boundDevicePrefix ? 'mono device' : 'mono');
     if (item.boundDevicePrefix) deviceSpan.title = '设备 Token 前 8 位';
     tr.appendChild(makeCell('绑定设备', deviceSpan));
+
+    // 今日统计（由服务端按绑定设备哈希合并进卡密列表；无绑定或专属码为 0）
+    const sessions = Math.max(0, Number(item.todaySessions) || 0);
+    tr.appendChild(makeCell('今日次数', textSpan(sessions ? String(sessions) : '—', 'mono')));
+    const playMs = Math.max(0, Number(item.todayPlayMs) || 0);
+    const minutes = playMs > 0 ? Math.max(1, Math.round(playMs / 60000)) : 0;
+    tr.appendChild(makeCell('今日时长', textSpan(minutes ? `${minutes} 分钟` : '—', 'mono')));
+
     tr.appendChild(makeCell('绑定时间', textSpan(formatTime(item.usedAt), 'mono')));
 
     const actionCell = makeCell('操作', '—');

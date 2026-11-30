@@ -14,6 +14,7 @@ const { createAnnouncementStore } = require('./announcement');
 const { createLevelStore } = require('./levels');
 const { createMarathonStore, applyAnswer, normalizeProgress } = require('./marathon');
 const { createDailyLimitStore } = require('./dailyLimits');
+const { createPlayStatsStore } = require('./playStats');
 const { APP_VERSION } = require('./version');
 
 const DEFAULT_CONFIG = {
@@ -68,6 +69,14 @@ function createArenaServer(options = {}) {
   function deviceHashOf(token) {
     return crypto.createHash('sha256').update(String(token)).digest('hex');
   }
+
+  /** 从 socket 上取设备哈希（握手 auth.deviceToken 或 vip:verify 写入的 deviceToken）。 */
+  function deviceHashOfSocket(socket) {
+    const token =
+      normalizeDeviceToken(socket.data.deviceToken) ||
+      normalizeDeviceToken(socket.handshake.auth && socket.handshake.auth.deviceToken);
+    return token ? deviceHashOf(token) : null;
+  }
   const vip = options.vip || createVipStore(options.vipOptions);
   const messages = options.messages || createMessageStore(options.messageOptions);
   const announcement =
@@ -76,6 +85,8 @@ function createArenaServer(options = {}) {
   const marathon = options.marathonStore || createMarathonStore(options.marathonOptions);
   // 非 VIP 每日免费进场配额（房主建房 / 玩家加入各扣 1 次，每天 2 次）。
   const dailyLimits = options.dailyLimits || createDailyLimitStore(options.dailyLimitOptions);
+  // 每日进房次数 / 游玩时长统计（按 deviceHash，房间销毁时结算时长）。
+  const playStats = options.playStats || createPlayStatsStore(options.playStatsOptions);
   const app = express();
   const httpServer = http.createServer(app);
   const io = new Server(httpServer, {
@@ -259,9 +270,19 @@ function createArenaServer(options = {}) {
       return;
     }
     res.setHeader('Cache-Control', 'no-store');
+    // 把「今日进房次数 / 游玩时长」按设备哈希合并进卡密列表（仅后台可见）。
+    const statsDevices = playStats.snapshot().devices || {};
+    const codes = vip.list().map((item) => {
+      const stat = item.deviceHash ? statsDevices[item.deviceHash] : null;
+      return {
+        ...item,
+        todaySessions: stat ? stat.sessions : 0,
+        todayPlayMs: stat ? stat.playMs : 0,
+      };
+    });
     res.json({
       ok: true,
-      codes: vip.list(),
+      codes,
       stats: vip.stats(),
       live: {
         rooms: rooms.size,
@@ -644,6 +665,8 @@ function createArenaServer(options = {}) {
   function bindPlayer(socket, room, player) {
     player.socketId = socket.id;
     player.connected = true;
+    // 设备哈希固定到玩家对象上：结算游玩时长时即使 socket 已断开/已退出也能归属。
+    player.deviceHash = deviceHashOfSocket(socket) || player.deviceHash || null;
     socket.join(room.code);
     socket.data.roomCode = room.code;
     socket.data.playerId = player.id;
@@ -683,7 +706,32 @@ function createArenaServer(options = {}) {
     }
   }
 
+  /**
+   * 房间销毁前结算游玩时长（所有回收路径的唯一收口点）。
+   * - 已结束的对局用 `finishedAt`，中途弃局用当前时刻；
+   * - 结算后把 `startedAt` 置空，重复调用不会重复记账；
+   * - 没有设备标识的玩家（极少见）跳过，不影响其他人。
+   */
+  function settlePlayTime(room) {
+    const game = room.game;
+    if (!game || !game.startedAt) return;
+    const endedAt = game.finishedAt || Date.now();
+    const duration = Math.max(0, endedAt - game.startedAt);
+    game.startedAt = null;
+    if (duration <= 0 || !Array.isArray(room.players)) return;
+
+    for (const player of room.players) {
+      let deviceHash = player.deviceHash || null;
+      if (!deviceHash && player.socketId) {
+        const socket = io.sockets.sockets.get(player.socketId);
+        if (socket) deviceHash = deviceHashOfSocket(socket);
+      }
+      if (deviceHash) playStats.recordPlayTime(deviceHash, duration);
+    }
+  }
+
   function deleteRoom(room) {
+    settlePlayTime(room);
     cancelEmptyRoomCleanup(room);
     clearGameTimers(room);
     for (const player of room.players) {
@@ -950,6 +998,7 @@ function createArenaServer(options = {}) {
       player.ready = false;
     });
     room.lastActivityAt = Date.now();
+    if (room.game) room.game.finishedAt = Date.now();
 
     const final = {
       mode: 'quiz',
@@ -1860,6 +1909,9 @@ function createArenaServer(options = {}) {
       rooms.set(code, room);
       bindPlayer(socket, room, player);
 
+      const hostHash = deviceHashOfSocket(socket);
+      if (hostHash) playStats.recordEntry(hostHash);
+
       ack({
         ok: true,
         playerId: player.id,
@@ -1918,6 +1970,9 @@ function createArenaServer(options = {}) {
       const player = newPlayer(nickname);
       room.players.push(player);
       bindPlayer(socket, room, player);
+
+      const joinerHash = deviceHashOfSocket(socket);
+      if (joinerHash) playStats.recordEntry(joinerHash);
 
       ack({
         ok: true,
@@ -2119,6 +2174,9 @@ function createArenaServer(options = {}) {
           nextTimer: null,
         };
       }
+      // 统一记录开局时间：抢答模式此前没有 startedAt，导致无法统计游玩时长；
+      // 竞速会在 startRace() 里用真正的发令时间覆盖它。
+      room.game.startedAt = Date.now();
       room.lastActivityAt = Date.now();
 
       ack({ ok: true, room: roomView(room) });
@@ -2416,6 +2474,10 @@ function createArenaServer(options = {}) {
         ack({ ok: false, error: '对局进行中，暂不能退出房间' });
         return;
       }
+
+      // 已结束的对局：先按「在场所有人」结算一次时长，再把玩家移出列表，
+      // 否则最后一人退出时 players 已被清空，时长就记不上了。结算后 startedAt 置空，不会重复。
+      if (room.status === 'finished') settlePlayTime(room);
 
       sessions.delete(player.sessionId);
       socketPlayers.delete(socket.id);

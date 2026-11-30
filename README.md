@@ -31,7 +31,7 @@
 - 错词本（**VIP 专属**）：答错的单词自动存入浏览器 localStorage；单人「错词挑战」只考错词，**连续答对 3 次**才移出；免费用户入口显示「VIP 专属」，服务端 `solo:start` 同步拦截
 - 超长闯关（**marathon**，**VIP 专属**）：首页入口「超长闯关」，未激活时卡片显示「VIP 专属 · 激活后可用」，点击直接弹激活码遮罩、不进入答题页；服务端 `marathon:start` 同步校验，未激活连接返回 `VIP_REQUIRED` 且**不创建任何进度**。第一轮把全量词库洗牌作为答题队列，**答对进入下一题，答错也进入下一题但该词进「错词池」**；当前队列答完时错词池非空 → 洗牌作为新一轮继续，为空 → 通关。进度按 `deviceHash`（设备 Token 哈希）落 `data/marathon_progress.json`，刷新/重启服务都不丢；答题页显示当前轮次、本轮剩余、错词池大小，答对 0.8 秒、答错 1.5 秒后自动进入下一题，错题会同时标出正确选项；「重置进度」需二次确认。
 - 网络：顶部实时显示 Ping；>200ms 黄色、>500ms 红色；断线自动快速重连
-- 站长后台：访问 `/admin` 输入站长密码进入。分「卡密管理」与「留言管理」两个标签页，留言标签带待处理数量红点。卡密表展示类型、状态、绑定 IP、绑定设备（Token 前 8 位）与绑定时间，支持搜索；可一键批量生成新码、对已绑定卡密一键解绑重置；留言按时间倒序展示，可标记已处理 / 删除、**写/修改站长回复**。适配手机浏览器。所有管理接口在服务端强制校验站长密码，未登录一律 401。
+- 站长后台：访问 `/admin` 输入站长密码进入。分「卡密管理」与「留言管理」两个标签页，留言标签带待处理数量红点。卡密表展示类型、状态、绑定 IP、绑定设备（Token 前 8 位）、**今日次数、今日时长**与绑定时间，支持搜索；可一键批量生成新码、对已绑定卡密一键解绑重置；留言按时间倒序展示，可标记已处理 / 删除、**写/修改站长回复**。适配手机浏览器。所有管理接口在服务端强制校验站长密码，未登录一律 401。
 - 部署：单实例内存房间，支持本地运行、Cloudflare Quick Tunnel 与腾讯云 + PM2 公网部署
 
 ## 1. 快速开始
@@ -189,7 +189,7 @@ $env:CI="true"
 npm test
 ```
 
-该命令会运行十八套测试：
+该命令会运行十九套测试：
 
 - `test/wrongbook.test.js`：错词本纯逻辑（入库、去重、连对、清零、掌握移除、脏数据容错）。
 - `test/dom-contract.test.js`：`app.js` 引用的 DOM id 全部存在、脚本加载顺序正确。
@@ -204,8 +204,9 @@ npm test
 - `test/device-token.test.js`：设备 Token 绑定的**明文行为基线**——首次绑定后 state 里 `boundDevice` 等于传入 token、同设备放行、换设备 `BOUND`、`reset` 封禁后原设备 `REVOKED` 且不影响其他码、`allowRebind` 后新设备可绑且旧设备进 `revokedDevices`、黑名单拦截、`reset` 返回 `previousDevice`（踢线依赖）。并显式断言 `boundDevice` **不是** 64 位 sha256，作为将来哈希化的绊线。
 - `test/marathon.test.js`：超长闯关后端——纯函数 `applyAnswer` 覆盖答对/答错推进、错词入池（同词去重）、队列答完切下一轮、全对通关；存储层覆盖落盘、跨实例（模拟重启）读回、返回副本、`reset`；socket 层覆盖首轮为全量词库、**题目不下发 `correctIndex`**、判分一致、非法选项/缺 `deviceToken`/未开始就答题，以及单题队列触发切轮。
 - `test/dailyLimits.test.js`：每日免费配额纯逻辑——首次消耗剩余 1、第二次剩余 0、第三次被拒（`LIMIT`）、`getRemaining` 只查不扣、注入时钟模拟 23:59 → 次日 00:01 跨天重置、不同设备互不影响、落盘与跨实例读回、`dayKey` 使用本地日期（显式断言凌晨的本地日期与 UTC 日期不同，防止退回 `toISOString`）。
+- `test/playStats.test.js`：进房次数与游玩时长——`recordEntry` 累加、`recordPlayTime` 累加、跨天归零、非法入参、落盘与跨实例读回；并起真实服务验证埋点：建房/加入各记 1 次进房、未开局不记时长、跑完一盘加速抢答后两个设备各记入相同时长。
 
-（另有 `room-lifecycle`、`vip`、`admin`、`messages`、`announcement` 五套，覆盖房间回收、激活码、站长后台接口、留言板与首页公告；`admin-ui`、`env-guard`、`device-token`、`marathon` 与 `dailyLimits` 已在上面单列，不重复计数。连同上面 13 套共 **18 套**。）
+（另有 `room-lifecycle`、`vip`、`admin`、`messages`、`announcement` 五套，覆盖房间回收、激活码、站长后台接口、留言板与首页公告；`admin-ui`、`env-guard`、`device-token`、`marathon`、`dailyLimits` 与 `playStats` 已在上面单列，不重复计数。连同上面 14 套共 **19 套**。）
 
 覆盖内容：
 
@@ -476,6 +477,7 @@ cet-arena/
 │  ├─ announcement.json    # 首页公告（运行时状态，不入库，由后台发布）
 │  ├─ marathon_progress.json # 超长闯关进度（按 deviceHash，运行时状态，不入库）
 │  ├─ daily_limits.json     # 非 VIP 每日免费进场配额（按 deviceHash + 本地日期，不入库）
+│  ├─ play_stats.json       # 每日进房次数与游玩时长（按 deviceHash + 本地日期，不入库）
 │  ├─ vip_codes.json       # 激活码种子（只读、入库）
 │  └─ vip_codes.custom.json  # 运行时新增卡密（批量/自定义生成，不入库）
 ├─ public/
@@ -499,6 +501,7 @@ cet-arena/
 │  ├─ levels.js             # 闯关关卡读取与校验（trialPoolFor / listLevels / 每题限时）
 │  ├─ marathon.js           # 超长闯关进度存储与轮次推进（applyAnswer / normalizeProgress / 原子落盘）
 │  ├─ dailyLimits.js        # 非 VIP 每日免费进场配额（本地日期跨天重置 / 查询不落盘）
+│  ├─ playStats.js          # 每日进房次数与游玩时长（recordEntry / recordPlayTime / 跨天归零）
 │  ├─ adminAuth.js          # 站长后台鉴权（密码校验 / token / 爆破限流）
 │  ├─ messages.js           # 联系站长留言存储（内容校验 / 设备限流 / 原子持久化）
 │  ├─ announcement.js       # 首页公告存储（500 字上限 / 保留换行 / 原子持久化）
@@ -522,6 +525,7 @@ cet-arena/
 │  ├─ device-token.test.js  # 设备 Token 绑定明文基线（绑定/换机/黑名单/踢线返回值）
 │  ├─ marathon.test.js      # 超长闯关（轮次推进/错词池/通关/落盘/reset/socket 协议）
 │  ├─ dailyLimits.test.js   # 每日免费配额（2 次上限/跨天重置/查询不扣/落盘/本地日期）
+│  ├─ playStats.test.js     # 进房次数/游玩时长（跨天归零、房间销毁结算、埋点接线）
 │  └─ remote-smoke.js       # 公网 WebSocket 完整验收
 ├─ server.js                # 启动入口
 ├─ package.json
@@ -549,6 +553,8 @@ cet-arena/
 - **单人挑战协议**：`solo:start / solo:next / solo:answer / solo:quit`。客户端只上传「当前仍未掌握」的单词列表，服务端按单词查词表（大小写不敏感）复现题目并判分；学习进度（连对次数、掌握状态）只存在浏览器，服务端不落库，换设备不互通。**该协议仅对 `socket.data.vip === true` 开放**，未激活连接一律返回 `VIP_REQUIRED`。
 - **限时闯关协议**：`trial:levels / trial:start / trial:answer / trial:next / trial:quit`，与错词挑战完全分离，免费可用。题目由服务端按关卡词池生成（客户端不能指定单词），每题下发 `deadline` 与 `timeLimitMs`；前端倒计时只负责展示与到点自动提交，**服务端按 `deadline + 300ms` 网络宽限复核**，迟到或 `index=null` 一律判超时答错，未作答直接点下一题同样记为错误。
 - **每日免费进场配额**：`src/dailyLimits.js` 按 `deviceHash`（`sha256(deviceToken)`）记 `{ day, used }`，落 `data/daily_limits.json`（gitignore）。`checkAndConsume()` 在 `room:create` / `room:join` **参数校验通过后、真正建房/加入前**调用：跨天自动把 `used` 视为 0，`used >= 2` 返回 `LIMIT`（不写盘、不叠加），否则 `used+1` 原子落盘。`getRemaining()` 只读、跨天也不写盘。日期用 `getFullYear/getMonth/getDate` 拼 `YYYY-MM-DD`，**不用 `toISOString`**——服务器 TZ 为 `Asia/Shanghai`，UTC 日期会让每天 00:00–08:00 的配额错位。VIP 走 `socket.data.vip === true` 直接放行、完全不碰该存储。
+- **进房次数与游玩时长统计**：`src/playStats.js` 按 `deviceHash` 记 `{ day, sessions, playMs }`，落 `data/play_stats.json`（gitignore），跨天归零、`getDaily()` 只读不写。埋点：`room:create` / `room:join` 成功后 `recordEntry()`；开局统一写 `room.game.startedAt`（竞速在 `startRace()` 用真实发令时间覆盖、抢答在 `game:start` 写入，`finishQuizGame()` 补 `finishedAt`）；时长在**房间销毁的唯一收口** `settlePlayTime()` 里结算（已结束用 `finishedAt`、弃局用当前时刻，结算后 `startedAt` 置空防重复），设备哈希固定挂在 `player.deviceHash` 上，因此「先退出再销毁」也能归属。
+- **后台统计展示**：`GET /api/admin/state` 用 `playStats.snapshot()` 按 `deviceHash` 把当日 `todaySessions` / `todayPlayMs` 合并进 `vip.list()` 的每张卡密（未绑定/专属码为 0）；`public/admin.html` 新增「今日次数」「今日时长」两列，`public/admin.js` 把毫秒渲染为 `X 分钟`（0 显示 `—`）。**完整 `deviceHash` 只在 `/api/admin/*` 响应里出现**（`vipCodes.describe()` 新增字段），玩家侧接口（`vip:status`、`room:*`）绝不包含它——`test/admin.test.js` 有专门断言。
 - **超长闯关协议（marathon）**：`marathon:start / marathon:answer / marathon:reset`，**VIP 专属**——`marathon:start` 在 `config.vipRequired` 且 `socket.data.vip !== true` 时直接返回 `VIP_REQUIRED`，**在创建进度之前拦截**，因此免费用户既拿不到题目也不会在磁盘上留下记录。按 `deviceToken` 的 sha256（`deviceHash`）归属，进度落 `data/marathon_progress.json`（gitignore）。首轮把全量词 ID 洗牌成队列；`applyAnswer()` 纯函数负责推进：答对/答错都前进一格，答错的词 ID 进 `wrongPool`（同词去重），队列走完时错词池非空则洗牌成下一轮、为空则标记 `completed`。**存储只放词 ID 与轮次/下标，不存题目与答案**；每题由 `buildQuestion()` 现场生成，`correctIndex` 只在作答 ack 里下发。`normalizeProgress()` 会在词库缩水或下标越界时自动收口（切轮或判通关），避免卡死。重置需前端二次确认，服务端删除该 `deviceHash` 记录并清空当前 socket 会话。
 - **关卡数据**：`data/levels.json` 只存「关卡 → 词条 id 列表」，不往 `words.json` 里加 chapter 字段——词库是扁平的 2868 词，闯关只是它的一种视图，避免污染词库结构与音频/体检脚本。启动时校验：关卡 id 唯一、单关 ≥4 词（够 3 个干扰项）、引用的 id 必须存在于词库、免费关卡合集 ≥25 词（够竞速 25 题）。
 - **单题生成复用**：把 `buildQuestion(entry, pool, type)` 从 `buildQuestions` 中抽出，单人挑战与双人对战共用同一套题型判定、干扰项与选项打乱逻辑，避免两套出题规则漂移。
@@ -688,7 +694,7 @@ cet-arena/
 - [x] 同一台设备换 IP（宿舍 Wi-Fi ↔ 手机热点）仍可正常验证
 - [x] 旧数据（只有 boundIp、没有设备 Token）在同 IP 首次带 Token 时可平滑迁移
 - [x] 真机双浏览器验收：两个独立浏览器配置（不同 `device_token`、同一 IP）跑通上述拦截流程
-- [x] 自动化 `npm test` 通过（错词本 + DOM 契约 + 单人 UI + 单人协议 + 限时闯关 + 房间生命周期 + 激活码 + 抢答 + 竞速 + 混合题型 + 站长后台 + 留言板 + 生产环境密码守卫 + 设备 Token 基线 + 超长闯关 + 每日免费配额，共 18 套）
+- [x] 自动化 `npm test` 通过（错词本 + DOM 契约 + 单人 UI + 单人协议 + 限时闯关 + 房间生命周期 + 激活码 + 抢答 + 竞速 + 混合题型 + 站长后台 + 留言板 + 生产环境密码守卫 + 设备 Token 基线 + 超长闯关 + 每日免费配额 + 游玩统计，共 19 套）
 
 ### 声音唤醒与留言板测试清单
 
@@ -719,8 +725,9 @@ cet-arena/
 - [x] 访问 `/admin` 未登录只显示密码框，不展示任何卡密数据
 - [x] 错误密码被拒并提示剩余次数；同一 IP 连续错 5 次锁定 10 分钟（锁定期间正确密码也拒绝）
 - [x] 正确密码登录成功，刷新页面不掉线
-- [x] 表格展示全部卡密，字段含卡密、类型（普通/管理员）、状态（未使用/已绑定）、绑定 IP、绑定设备（Token 前 8 位）、绑定时间
-- [x] 列表只回传设备 Token 前 8 位，响应体中不含完整 Token
+- [x] 表格展示全部卡密，字段含卡密、类型（普通/管理员）、状态（未使用/已绑定）、绑定 IP、绑定设备（Token 前 8 位）、**今日次数、今日时长**、绑定时间
+- [x] 今日次数/时长按绑定设备哈希与 `play_stats.json` 合并：已绑定卡密进房后次数 ≥1，未绑定/专属码显示 `—`
+- [x] 列表只回传设备 Token 前 8 位；完整 `deviceHash` 仅出现在 `/api/admin/*` 响应里，玩家侧 `vip:status`、`room:*` 均不含
 - [x] 顶部显示当前在线玩家数与房间数
 - [x] 输入数量一键生成新卡密，6 位大写字母 + 数字、批量内与库内均不重复
 - [x] 新生成的卡密立即出现在表格中，且**不重启服务**就能通过 `vip:verify` 验证成功

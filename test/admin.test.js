@@ -73,7 +73,12 @@ function readState() {
 }
 
 async function main() {
-  const arena = createArenaServer({ vipRequired: true, vipOptions: { seedPath, statePath } });
+  const arena = createArenaServer({
+    vipRequired: true,
+    vipOptions: { seedPath, statePath },
+    // 该用例会以 VIP 身份建房，会写游玩统计：隔离到临时文件。
+    playStatsOptions: { file: path.join(dir, 'play_stats.json') },
+  });
   await new Promise((resolve) => arena.httpServer.listen(0, '127.0.0.1', resolve));
   const { port } = arena.httpServer.address();
   const base = `http://127.0.0.1:${port}`;
@@ -150,6 +155,16 @@ async function main() {
     ok('登录后可读卡密', stateRes.status === 200 && stateRes.data.codes.length === 3);
     ok('列表含绑定 IP 字段', 'boundIp' in stateRes.data.codes[0]);
     ok('列表含绑定时间字段', 'usedAt' in stateRes.data.codes[0]);
+    ok(
+      '列表含今日次数/今日时长字段',
+      'todaySessions' in stateRes.data.codes[0] && 'todayPlayMs' in stateRes.data.codes[0]
+    );
+    ok(
+      '未绑定卡密的今日统计默认为 0',
+      stateRes.data.codes
+        .filter((item) => !item.deviceHash)
+        .every((item) => item.todaySessions === 0 && item.todayPlayMs === 0)
+    );
     ok('统计：总数 3', stateRes.data.stats.total === 3);
     ok('统计：管理员 1', stateRes.data.stats.unlimited === 1);
     ok('返回在线人数与房间数', typeof stateRes.data.live.players === 'number' && typeof stateRes.data.live.rooms === 'number');
@@ -273,6 +288,19 @@ async function main() {
     ok('设备激活成功', activated.ok === true);
     const beforeRoom = await call(socket, 'room:create', { nickname: '设备A' });
     ok('激活后可建房', beforeRoom.ok === true);
+
+    // 进房后：后台列表应把「今日次数」按绑定设备哈希合并进来；玩家侧接口不得暴露哈希。
+    const statsState = await http('GET', '/api/admin/state');
+    const statsItem = statsState.data.codes.find((item) => item.code === 'VIP666');
+    ok(
+      '卡密暴露完整设备哈希（供统计关联，仅后台）',
+      statsItem.deviceHash === hashDevice(deviceToken).slice('sha256:'.length)
+    );
+    ok('进房后今日次数已累计', statsItem.todaySessions >= 1);
+    ok('今日时长字段为数字', Number.isFinite(statsItem.todayPlayMs));
+    const playerSide = await call(socket, 'vip:status', { deviceToken });
+    ok('玩家侧 vip:status 不暴露 deviceHash', !('deviceHash' in playerSide));
+    ok('玩家侧响应不含设备哈希字符串', !JSON.stringify(playerSide).includes(statsItem.deviceHash));
 
     const revokedEvent = new Promise((resolve) => socket.once('vip:revoked', resolve));
     const kick = await http('POST', '/api/admin/codes/reset', { body: { code: 'VIP666' } });

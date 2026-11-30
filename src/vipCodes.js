@@ -196,6 +196,13 @@ function createVipStore(options = {}) {
       // 已拉黑的设备数量（只给数量，绝不回传 token）
       revokedDeviceCount:
         record && Array.isArray(record.revokedDevices) ? record.revokedDevices.length : 0,
+      // 后台统计用：绑定设备的完整哈希（统一成 raw sha256 hex，与 playStats 的键同算法同格式）。
+      // 注意：这个字段只在 /api/admin/* 的响应里出现，玩家侧接口（vip:status / room:*）绝不会带。
+      deviceHash: record && record.boundDevice
+        ? isHashedDevice(record.boundDevice)
+          ? record.boundDevice.slice(HASH_PREFIX.length)
+          : hashDevice(record.boundDevice).slice(HASH_PREFIX.length)
+        : null,
       // 只有运行时新增的卡密可以「彻底删除」；仓库里的种子卡密只能改文件
       deletable: Object.prototype.hasOwnProperty.call(custom.codes, code),
     };
