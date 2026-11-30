@@ -1710,12 +1710,17 @@ function createArenaServer(options = {}) {
         return;
       }
       const optionIndex = Number(payload && payload.index);
-      if (!Number.isInteger(optionIndex) || optionIndex < 0 || optionIndex >= question.options.length) {
+      // -1 = 「不认识」：跳过比对直接判错，避免连选项都没看就蒙对。
+      const unknown = optionIndex === -1;
+      if (
+        !unknown &&
+        (!Number.isInteger(optionIndex) || optionIndex < 0 || optionIndex >= question.options.length)
+      ) {
         ack({ ok: false, error: '选项无效' });
         return;
       }
 
-      const correct = optionIndex === question.correctIndex;
+      const correct = !unknown && optionIndex === question.correctIndex;
       const advanced = applyAnswer(session.progress, question.id, correct);
       const saved = marathon.saveProgress(session.deviceHash, {
         ...advanced,

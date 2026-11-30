@@ -9,7 +9,7 @@
     device: 'cetArena.deviceToken.v1',
     announcement: 'cetArena.announcementSeen.v1',
   };
-  const APP_VERSION = '20261130-vip24';
+  const APP_VERSION = '20261201-vip25';
 
   const VIEW_IDS = ['loading', 'home', 'room', 'game', 'result', 'solo', 'levels', 'trial', 'marathon'];
 
@@ -98,6 +98,7 @@
     marathonWordText: document.getElementById('marathonWordText'),
     marathonSpeakBtn: document.getElementById('marathonSpeakBtn'),
     marathonOptions: document.getElementById('marathonOptions'),
+    marathonUnknownBtn: document.getElementById('marathonUnknownBtn'),
     marathonReveal: document.getElementById('marathonReveal'),
     marathonFeedback: document.getElementById('marathonFeedback'),
     marathonSummary: document.getElementById('marathonSummary'),
@@ -362,6 +363,8 @@
     });
     el.marathonSpeakBtn.addEventListener('click', handleSpeakTrigger);
     el.marathonSpeakBtn.addEventListener('touchend', handleSpeakTrigger);
+    // 「不认识」：-1 直接判错，防止连选项都没看就蒙对
+    el.marathonUnknownBtn.addEventListener('click', () => answerMarathon(-1));
 
     el.announcementClose.addEventListener('click', closeAnnouncement);
 
@@ -3511,6 +3514,7 @@
 
     state.marathon.current = question;
     state.marathon.busy = false;
+    if (el.marathonUnknownBtn) el.marathonUnknownBtn.disabled = false;
     setMarathonFeedback('', '');
 
     if (isListen) {
@@ -3564,12 +3568,15 @@
     const marathon = state.marathon;
     if (!marathon.active || marathon.busy || !marathon.current) return;
     marathon.busy = true;
+    const unknown = index === -1;
 
     const question = marathon.current;
     [...el.marathonOptions.children].forEach((button) => {
       button.disabled = true;
       button.classList.add('is-locked');
     });
+    // 立刻禁用「不认识」，防止连点重复提交
+    if (el.marathonUnknownBtn) el.marathonUnknownBtn.disabled = true;
 
     const response = await request('marathon:answer', { index }, 10000);
     if (!response.ok) {
@@ -3578,6 +3585,7 @@
         button.disabled = false;
         button.classList.remove('is-locked');
       });
+      if (el.marathonUnknownBtn) el.marathonUnknownBtn.disabled = false;
       // VIP 被撤销/过期：直接退回首页并引导重新激活，避免卡在半局。
       if (response.code === 'VIP_REQUIRED') {
         state.vip.verified = false;
@@ -3599,7 +3607,7 @@
       button.classList.add('is-locked');
       if (optionIndex === correctIndex) {
         button.classList.add('is-correct');
-      } else if (optionIndex === index) {
+      } else if (!unknown && optionIndex === index) {
         button.classList.add('is-wrong');
       } else {
         button.classList.add('is-dimmed');
@@ -3616,12 +3624,14 @@
 
     if (response.correct) {
       setMarathonFeedback('✅ 答对了', 'correct');
+    } else if (unknown) {
+      setMarathonFeedback(`🙈 不认识，正确答案是「${response.correctText}」`, 'wrong');
     } else {
       setMarathonFeedback(`❌ 答错了，正确答案是「${response.correctText}」`, 'wrong');
     }
     renderMarathonStats(response);
 
-    // 答对节奏快一点，答错留足时间看正确答案。
+    // 答对节奏快一点，答错/不认识留足时间看正确答案。
     clearMarathonTimer();
     marathon.nextTimer = window.setTimeout(() => {
       marathon.nextTimer = null;

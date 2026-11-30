@@ -204,6 +204,21 @@ async function testSocket(dir) {
   const badIndex = await call(socket, 'marathon:answer', { index: 999 });
   ok('非法选项被拒', badIndex.ok === false);
 
+  console.log('=== 6.1 「不认识」(-1) 直接判错 ===');
+  const unknownDevice = 'marathon-device-9999';
+  const unknownSocket = await connect(base);
+  const started2 = await call(unknownSocket, 'marathon:start', { deviceToken: unknownDevice });
+  ok('另一台设备可以独立开始', started2.ok === true && started2.index === 0);
+  const unknownAnswer = await call(unknownSocket, 'marathon:answer', { index: -1 });
+  ok('提交 -1 返回 ok', unknownAnswer.ok === true);
+  ok('提交 -1 判定为答错', unknownAnswer.correct === false);
+  ok('提交 -1 仍返回 correctIndex（用于标绿）', Number.isInteger(unknownAnswer.correctIndex));
+  ok('提交 -1 后错词池 +1（词已进池）', unknownAnswer.wrongPoolSize === 1);
+  ok('提交 -1 后正常推进到下一题', unknownAnswer.index === 1 && unknownAnswer.question !== null);
+  const negativeTwo = await call(unknownSocket, 'marathon:answer', { index: -2 });
+  ok('除 -1 以外的负数仍被拒绝', negativeTwo.ok === false);
+  unknownSocket.close();
+
   const reset = await call(socket, 'marathon:reset', { deviceToken: DEVICE });
   ok('重置成功', reset.ok === true && reset.removed === true);
 
