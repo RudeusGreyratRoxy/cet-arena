@@ -7,6 +7,7 @@
 > 强制格式（最新在最上）：`[YYYY-MM-DD HH:mm] 版本号 | 核心改动 | 遗留问题`
 > 每次任务结束**必须**在此节点顶部新增一行，无需用户提醒。
 
+- [2026-11-30 13:04] `20261130-vip23` | **后台卡密统计上线**。新增 `src/playStats.js`（`recordEntry` / `recordPlayTime` / 跨天归零，落 `data/play_stats.json`，gitignore）；后端埋点：`room:create`/`room:join` 成功后记 1 次进房，`game:start` 统一写 `startedAt`（竞速在 `startRace` 覆盖、抢答补 `finishedAt`），时长在 `deleteRoom()` 前的 `settlePlayTime()` 结算（防重复），设备哈希固定到 `player.deviceHash` —— 修掉了「最后一人退出时 players 已清空导致时长记不上」的坑；`GET /api/admin/state` 把当日 `todaySessions`/`todayPlayMs` 合并进卡密列表，`vipCodes.describe()` 新增完整 `deviceHash`（仅后台）；admin 表新增两列、毫秒渲染为分钟；测试 **19 套全绿**（`admin` 103 项、新增 `playStats` 42 项）；部署 `restarts 33 → 34`、env 11/27 一致、healthz vip23 | 探针数据已清理
 - [2026-11-28 20:36] `20261128-vip22` | **非 VIP 每日免费双人体验上线**。新增 `src/dailyLimits.js`（`checkAndConsume` / `getRemaining` / `dayKey`，本地日期跨天重置、查询不落盘）落 `data/daily_limits.json`（gitignore）；后端 `room:create`/`room:join` 改为「VIP 直接放行不扣次数；非 VIP 按 `deviceHash` 扣每日 2 次」，**参数校验通过后才扣**（昵称非法/房间不存在/房间已满不消耗），成功 ack 带 `isFreeAttempt` + `freeRemaining`，耗尽返回 `FREE_LIMIT_REACHED`；前端移除本地 VIP 拦截，改为 toast 剩余次数 / 弹激活码遮罩；测试：`vip.test` 增至 94 项断言（免费 2 次、第 3 次拒绝、VIP 不扣额度、失败路径不扣），`dailyLimits.test` 28 项，`solo-ui`/`admin`/`marathon` 相应更新，**18 套全绿**；部署 `restarts 32 → 33`、env 长度 11/27 一致、healthz 返回 vip22 | 探针配额已清理
 - [2026-11-25 20:01] `20261125-vip21` | 超长闯关改为 **VIP 专属**：后端 `marathon:start` 在 `config.vipRequired` 且 `socket.data.vip !== true` 时返回 `VIP_REQUIRED`，**在创建进度之前拦截**；前端入口卡片跟随 VIP 状态显示锁定态、点击弹激活码遮罩（`openVipModal('marathon')`，激活后自动续跑），并对 `answer` 的 `VIP_REQUIRED` 做兜底（退回首页 + 重新引导激活）；`test/marathon.test.js` 新增 9 项断言（非 VIP 被拒、无题目、无进度文件/记录、激活后可开始），测试链 **17 套全绿**；版本 `vip20 → vip21`；已部署：`restarts 31 → 32`、env 长度 11/27 一致、healthz 返回 vip21，线上非 VIP 探针实测 `VIP_REQUIRED` 且未新增进度 | 线上存在 1 条 18:38（免费期）产生的真实玩家进度（第 1 轮第 5 题、错词 1），该玩家若非 VIP 将无法继续，待确认是否保留
 - [2026-11-25 18:13] `20261125-vip20` | **新玩法：超长闯关（marathon）上线**。后端：`src/marathon.js`（进度存储 + 纯函数 `applyAnswer`/`normalizeProgress`）+ `src/app.js` 三个事件 `marathon:start/answer/reset`，按 `deviceHash` 落 `data/marathon_progress.json`（gitignore），只存词 ID 不存答案。前端：首页入口 + `#view-marathon`（轮次/剩余/错词池三项统计、复用题目卡片、答对 0.8s / 答错 1.5s 自动下一题、通关结算、重置二次确认）。测试：`test/marathon.test.js` 50 项断言，测试链 **16 → 17 套全绿**。部署：安全重启 `restarts 30 → 31`、env 长度 11/27 一致、`/healthz` 返回 `20261125-vip20`；线上端到端实测 start/answer/reset 全部通过，且 `git ls-files data/marathon_progress.json` 为 0 | 无
@@ -54,6 +55,11 @@
 
 ## 当前进度
 
+- **【运营 · 已上线】后台卡密每日次数与游玩时长（版本 `20261130-vip23`，2026-11-30）**：
+  - **统计口径**：`src/playStats.js` 按 `deviceHash` 记 `{ day, sessions, playMs }`，跨天归零（本地日期），落 `data/play_stats.json`（gitignore）。进房（建房/加入）记 1 次；时长在房间销毁前 `settlePlayTime()` 结算一次。
+  - **后台展示**：卡密表新增「今日次数」「今日时长」，`/api/admin/state` 合并 `todaySessions` / `todayPlayMs`；未绑定与专属码为 0（显示 `—`）。
+  - **隐私边界**：完整 `deviceHash` 只在 `/api/admin/*` 出现；`vip:status`、`room:*` 等玩家侧接口不含，`test/admin.test.js` 有断言守护。
+  - **已知限制**：① 专属码（unlimited）不绑设备，无法按卡归属统计，这类卡永远显示 `—`；② 抢答与竞速都以「房间级对局时长」计，中途强退的玩家仍按整局时长计入（因为 `room:leave` 在对局中被拒、房间靠 60s 空房宽限回收）；③ 时长按分钟四舍五入、最少显示 1 分钟，短局会显示「1 分钟」。
 - **【拉新 · 已上线】非 VIP 每日免费双人体验（版本 `20261128-vip22`，2026-11-28）**：
   - **规则**：非 VIP 每人每天 2 次进场——房主「创建房间」、玩家「加入房间」各扣 1 次；额度耗尽直接拒绝（`FREE_LIMIT_REACHED`），前端 toast 后端文案并弹激活码遮罩。VIP 放行且不扣次数。
   - **后端**：`src/dailyLimits.js` 按 `deviceHash = sha256(deviceToken)` 记 `{ day, used }`，落 `data/daily_limits.json`（gitignore）。`checkAndConsume()` 用**本地日期**（`getFullYear/getMonth/getDate`，严禁 `toISOString`，避免 UTC+8 凌晨错位）跨天重置；`used >= 2` 返回 `LIMIT` 且不写盘；`getRemaining()` 只读、跨天也不写。接线在 `src/app.js` 的 `consumeEntryQuota()`，于 `room:create`/`room:join` **校验通过后、真正进房前**调用（失败路径不扣次数）；`game:start` 不加拦截。
@@ -115,10 +121,11 @@
 
 ## 线上版本
 
-- 服务版本：`20261128-vip22`，`GET /healthz` 实测 `{"ok":true,"rooms":0,"players":0,"words":2868,"version":"20261128-vip22"}`；PM2 进程 online、**restarts 33**、2026-11-28 20:34 因「非 VIP 每日免费双人体验」部署重启（此前 32 是 11-25 20:00 的超长闯关改 VIP 专属）
-- 服务器代码提交：`54e3137 feat: 非VIP每日免费双人体验(每日2次)，版本vip22`
+- 服务版本：`20261130-vip23`，`GET /healthz` 实测 `{"ok":true,"rooms":0,"players":0,"words":2868,"version":"20261130-vip23"}`；PM2 进程 online、**restarts 34**、2026-11-30 13:03 因「后台卡密每日次数与时长统计」部署重启（此前 33 是 11-28 20:34 的每日免费双人体验）
+- 服务器代码提交：`0cec74b feat: 后台增加卡密每日次数与时长统计(vip23)`
 - 服务器 HEAD：与本地一致（该提交改 `src/`、`public/`、`test/`、`README`，**必须重启才生效，已显式回注环境变量重启**；只改 README/HANDOFF 的文档提交则 `git pull` 即可，不需要 `pm2 restart`）
-- 前端版本号：本地 `20261128-vip22` / 线上 `20261128-vip22`（已同步）；`index.html` 三处 `?v=` 为 `20261128-vip22`，`admin.html` 两处 `?v=` 为 `20261114-vip18`（admin 不参与 `APP_VERSION`）
+- 前端版本号：本地 `20261130-vip23` / 线上 `20261130-vip23`（已同步）；`index.html` 三处 `?v=` 为 `20261130-vip23`，`admin.html` 两处 `?v=` 为 `20261114-vip18`（admin 走 no-store，本轮未动）
+- 后台统计：卡密表新增「今日次数」「今日时长」两列。`GET /api/admin/state` 用 `playStats.snapshot()` 按设备哈希合并 `todaySessions` / `todayPlayMs`；`vipCodes.describe()` 新增完整 `deviceHash`（统一 raw sha256 hex），**仅 `/api/admin/*` 返回，玩家侧不暴露**。线上实测：登录后台 → 6 张卡密全部带两字段、2 张已绑定卡密的 `deviceHash` 为 64 位 hex、未绑定卡密统计为 0；生产埋点探针（非 VIP 建房）写入 `sessions=1` 后已清理，`play_stats` 当前 `devices=0`、未被 git 跟踪
 - 免费体验：非 VIP 每天 2 次进场（建房/加入各扣 1 次），额度按 `deviceHash` + **本地日期**落 `data/daily_limits.json`（已 gitignore，`git ls-files` 实测 0），跨天自动重置；额度耗尽返回 `FREE_LIMIT_REACHED`，前端弹激活码遮罩。线上探针实测：同一设备连续 3 次建房依次为 `ok/freeRemaining=1`、`ok/freeRemaining=0`、`FREE_LIMIT_REACHED`；VIP 建房不返回免费标记、不消耗额度。探针写入的配额记录已即时清除（当前 `devices=0`）
 - 超长闯关：首页新增「超长闯关」入口 → `#view-marathon`，**VIP 专属**（未激活时卡片显示「VIP 专属 · 激活后可用」，点击弹激活码遮罩；服务端 `marathon:start` 返回 `VIP_REQUIRED` 且不落进度）。首轮全量词库洗牌，答错进错词池，队列答完自动切轮，错词池清空即通关；进度按 `deviceHash` 落 `data/marathon_progress.json`（**已 gitignore，实测 `git ls-files` 为 0**），重置需二次确认。线上实测：`marathon:start` 返回 `round=1 / total=2868 / 4 选项 / 不含 correctIndex`，`marathon:answer` 返回 `meanings` 且推进到 `index=1, remaining=2867`，`marathon:reset` 清空成功
 - 词库显示：房间界面不再硬编码「200 词」。`roomView()` 按 `room.level` 下发 `wordCount`（启动时预统计，CET4=2868，CET6 建好后自动生效），前端 `shareLevel` 与 `levelHint` 动态拼接，取不到时降级为「当前词库：CET-4 核心」；`index.html` 初始占位也已去掉数字。实测建房间返回 `room.wordCount = 2868`
