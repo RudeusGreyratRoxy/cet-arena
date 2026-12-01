@@ -142,6 +142,39 @@ for (const [word, meaning] of Object.entries(expectedPrimary)) {
 }
 console.log(`  ✓ ${Object.keys(expectedPrimary).length} 个核心词的首位释义已按规则修正`);
 
+// 错别字防回潮：这些字符串严禁再出现在任何释义里
+const FORBIDDEN_MEANINGS = [
+  '消像', '密蜂', '办界', '装钉', '包箱', '遮敝', '剌穿', '顶蓬',
+  '拆苦', '娇揉', '帐目', '浆湖', '英磅', '搭挡', '麦杆', '不象',
+  '映象', '被褥', '咖啡茶',
+];
+for (const entry of words) {
+  for (const meaning of entry.meanings) {
+    for (const bad of FORBIDDEN_MEANINGS) {
+      assert.ok(
+        !meaning.meaning.includes(bad),
+        `${entry.word}: 释义「${meaning.meaning}」仍含错误串「${bad}」`
+      );
+    }
+  }
+}
+console.log(`  ✓ 全库 ${words.length} 词扫描：${FORBIDDEN_MEANINGS.length} 个历史错别字串均未复活`);
+
+// 词性修正防回潮
+for (const [word, expectedPos] of [
+  ['gratitude', 'n'],
+  ['magnificent', 'a'],
+  ['naval', 'a'],
+  ['stale', 'a'],
+  ['reception', 'n'],
+]) {
+  const entry = byWord.get(word);
+  assert.ok(entry, `${word} 必须存在`);
+  const primary = entry.meanings.find((item) => item.frequencyRank === 1);
+  assert.equal(normPos(primary.pos), expectedPos, `${word} 首位词性应为 ${expectedPos}.`);
+}
+console.log('  ✓ gratitude / magnificent / naval / stale / reception 词性正确（n./a./a./a./n.）');
+
 // 「考点拆分」：英译中选项里，本词只能出现一张卡（否则会出现多个正确答案）
 let checkedCards = 0;
 for (let i = 0; i < 3000; i += 1) {

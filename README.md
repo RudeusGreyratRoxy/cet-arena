@@ -496,7 +496,7 @@ cet-arena/
 │  ├─ make_silent_mp3.py    # 生成唤醒用的 0.5 秒静音 MP3
 │  ├─ start-tunnel.ps1      # 便携版 Cloudflare Quick Tunnel
 │  └─ check_typos.py        # 词库拼写/错别字体检（只读，输出 CSV 报告）
-│  └─ check_words.js        # 词库结构体检（义项/词频/重复/词性/乱码/核心词排序，只读）
+│  └─ check_words.js        # 词库结构体检（义项/词频/重复/词性/错别字/乱码/核心词排序，只读）
 ├─ src/
 │  ├─ app.js                # Express + Socket.IO 房间/抢答/竞速/单人挑战状态机
 │  ├─ levels.js             # 闯关关卡读取与校验（trialPoolFor / listLevels / 每题限时）
@@ -696,6 +696,7 @@ cet-arena/
 - [x] 同一台设备换 IP（宿舍 Wi-Fi ↔ 手机热点）仍可正常验证
 - [x] 旧数据（只有 boundIp、没有设备 Token）在同 IP 首次带 Token 时可平滑迁移
 - [x] 真机双浏览器验收：两个独立浏览器配置（不同 `device_token`、同一 IP）跑通上述拦截流程
+- [x] 词库错别字/词性/语义防回潮：`test/mixed.test.js` 全库扫描 19 个历史错别字串（消像/密蜂/办界/帐目/映象/被褥…）+ 5 个词性修正（gratitude n.、magnificent/naval/stale a.、reception n.）
 - [x] 自动化 `npm test` 通过（错词本 + DOM 契约 + 单人 UI + 单人协议 + 限时闯关 + 房间生命周期 + 激活码 + 抢答 + 竞速 + 混合题型 + 站长后台 + 留言板 + 生产环境密码守卫 + 设备 Token 基线 + 超长闯关 + 每日免费配额 + 游玩统计，共 19 套）
 
 ### 声音唤醒与留言板测试清单

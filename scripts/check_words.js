@@ -43,6 +43,20 @@ const EXPECTED_PRIMARY = {
 const problems = [];
 const report = (message) => problems.push(message);
 
+// 历史错别字串：任何释义里再出现都算回潮
+const FORBIDDEN_MEANINGS = [
+  '消像', '密蜂', '办界', '装钉', '包箱', '遮敝', '剌穿', '顶蓬',
+  '拆苦', '娇揉', '帐目', '浆湖', '英磅', '搭挡', '麦杆', '不象',
+  '映象', '被褥', '咖啡茶', '南祭', '航空字',
+];
+const EXPECTED_POS = [
+  ['gratitude', 'n'],
+  ['magnificent', 'a'],
+  ['naval', 'a'],
+  ['stale', 'a'],
+  ['reception', 'n'],
+];
+
 const words = loadWords();
 const byWord = new Map(words.map((entry) => [entry.word, entry]));
 const normPos = (pos) => String(pos || '').replace(/\.$/, '').trim().toLowerCase();
@@ -69,6 +83,22 @@ for (const entry of words) {
   for (const card of cards) {
     if (!POS_OPTION.test(card.text)) report(`${entry.word}: 卡片格式不合法「${card.text}」`);
     if (!card.meaning) report(`${entry.word}: 卡片释义为空`);
+  }
+  for (const item of entry.meanings) {
+    for (const bad of FORBIDDEN_MEANINGS) {
+      if (String(item.meaning || '').includes(bad)) {
+        report(`${entry.word}: 释义「${item.meaning}」含历史错误串「${bad}」`);
+      }
+    }
+  }
+}
+
+for (const [word, expectedPos] of EXPECTED_POS) {
+  const entry = byWord.get(word);
+  if (!entry) { report(`${word}: 词条缺失`); continue; }
+  const primary = entry.meanings.find((item) => item.frequencyRank === 1);
+  if (!primary || normPos(primary.pos) !== expectedPos) {
+    report(`${word}: 首位词性应为 ${expectedPos}.（实际 ${primary ? primary.pos : '无'}）`);
   }
 }
 
